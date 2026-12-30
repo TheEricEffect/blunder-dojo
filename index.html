@@ -120,7 +120,6 @@
       }
     });
 
-    const SF = 'https://cdn.jsdelivr.net/npm/stockfish@17.1.0/src/stockfish-17.1-lite-single-03e3232';
     const queue = [];
     const gradeAll = document.getElementById('grade-all');
     const progress = document.getElementById('progress');
@@ -131,20 +130,14 @@
     function startEngine() {
       return ready ||= new Promise((resolve, reject) => {
         const fail = (why) => { clearTimeout(timer); engine.terminate(); ready = null; reject(new Error("The engine didn't load. Reason: " + why)); };
-        // The engine only fetches one file, its .wasm, so point that fetch at the right address
-        const code = "const realFetch = self.fetch.bind(self);" +
-          "self.fetch = () => realFetch('" + SF + ".wasm');" +
-          "self.addEventListener('unhandledrejection', e => postMessage('failed: ' + e.reason));" +
-          "try { importScripts('" + SF + ".js'); } catch (e) { postMessage('failed: ' + e.message); }";
-        engine = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+        engine = new Worker('stockfish.js');
         const timer = setTimeout(() => fail('no reply after 90 seconds'), 90000);
-        engine.onerror = (e) => fail(e.message || 'the engine stopped');
+        engine.onerror = (e) => fail(e.message || 'stockfish.js is missing or broken');
         engine.onmessage = (e) => {
-          const line = String(e.data);
-          if (line === 'uciok') { clearTimeout(timer); resolve(); }
-          else if (line.startsWith('failed: ')) fail(line.slice(8));
-          else onLine?.(line);
+          if (e.data === 'uciok') { clearTimeout(timer); resolve(); }
+          else onLine?.(String(e.data));
         };
+        fetch('stockfish.wasm', { method: 'HEAD' }).then(r => { if (!r.ok) fail('stockfish.wasm is not in your repo'); }, () => {});
         engine.postMessage('uci');
       });
     }
