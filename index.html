@@ -10,16 +10,7 @@
       :root { --bg: #121714; --text: #eef3ef; --muted: #a5b2aa; }
     }
     * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      flex-direction: column;
-      background: var(--bg);
-      color: var(--text);
-      font-family: system-ui, sans-serif;
-      line-height: 1.5;
-    }
+    body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text); font-family: system-ui, sans-serif; line-height: 1.5; }
     main, footer { width: 100%; max-width: 640px; padding: 24px; }
     main { flex: 1; }
     h1 { margin: 0 0 8px; font-size: 2.25rem; }
@@ -27,6 +18,10 @@
     input, button { width: 100%; min-height: 48px; font: inherit; border-radius: 8px; }
     input { padding: 0 12px; border: 1px solid var(--muted); background: var(--bg); color: var(--text); }
     button { margin-top: 12px; border: 0; background: var(--text); color: var(--bg); }
+    button:disabled { opacity: 0.6; }
+    ol { list-style: none; padding: 0; }
+    li { padding: 12px 0; border-bottom: 1px solid var(--muted); overflow-wrap: anywhere; }
+    li span { display: block; color: var(--muted); font-size: 0.875rem; }
     footer { color: var(--muted); font-size: 0.875rem; }
   </style>
 </head>
@@ -36,18 +31,75 @@
     <p>Find the habit that keeps losing you games.</p>
     <form id="load-form">
       <label for="username">Chess.com username</label>
-      <input id="username" name="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
-      <button type="submit">Load games</button>
+      <input id="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <button id="load" type="submit">Load games</button>
     </form>
     <p id="status" role="status"></p>
+    <ol id="games"></ol>
   </main>
   <footer>
     Independent tool using the public Chess.com API. Not affiliated with or endorsed by Chess.com.
   </footer>
   <script>
-    document.getElementById('load-form').addEventListener('submit', (event) => {
+    const form = document.getElementById('load-form');
+    const input = document.getElementById('username');
+    const button = document.getElementById('load');
+    const statusLine = document.getElementById('status');
+    const list = document.getElementById('games');
+    // Add ?simulate=429 to the link to test the busy message
+    const simulateBusy = new URLSearchParams(location.search).get('simulate') === '429';
+    const DRAWS = ['agreed', 'repetition', 'stalemate', 'insufficient', '50move', 'timevsinsufficient'];
+
+    async function getJson(url) {
+      const res = simulateBusy ? { status: 429, ok: false } : await fetch(url);
+      if (res.status === 404 || res.status === 410) throw new Error('No player found');
+      if (res.status === 429) throw new Error('Chess.com is busy, try again in a minute');
+      if (!res.ok) throw new Error("Chess.com didn't respond properly. Try again.");
+      return res.json();
+    }
+
+    async function loadGames(username) {
+      const base = 'https://api.chess.com/pub/player/' + encodeURIComponent(username.toLowerCase());
+      const { archives } = await getJson(base + '/games/archives');
+      const found = [];
+      // Newest month first, one request at a time
+      for (let i = archives.length - 1; i >= 0 && found.length < 20; i--) {
+        const { games } = await getJson(archives[i]);
+        const live = games.filter(g => g.rules === 'chess' && g.time_class !== 'daily' && !(g.pgn || '').includes('[SetUp "1"]'));
+        found.push(...live.sort((a, b) => b.end_time - a.end_time));
+      }
+      return found.slice(0, 20);
+    }
+
+    function showGame(game, username) {
+      const isWhite = game.white.username.toLowerCase() === username.toLowerCase();
+      const me = isWhite ? game.white : game.black;
+      const them = isWhite ? game.black : game.white;
+      const result = me.result === 'win' ? 'Win' : DRAWS.includes(me.result) ? 'Draw' : 'Loss';
+      const item = document.createElement('li');
+      item.textContent = result + ' vs ' + them.username;
+      const detail = document.createElement('span');
+      detail.textContent = new Date(game.end_time * 1000).toLocaleDateString('en-IE') + ', you played ' + (isWhite ? 'White' : 'Black');
+      item.append(detail);
+      list.append(item);
+    }
+
+    form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      document.getElementById('status').textContent = "Loading games isn't built yet.";
+      const username = input.value.trim();
+      if (!username) return;
+      list.replaceChildren();
+      button.disabled = true;
+      statusLine.textContent = 'Loading games...';
+      try {
+        const games = await loadGames(username);
+        games.forEach(game => showGame(game, username));
+        statusLine.textContent = games.length ? games.length + ' games loaded' : 'No games to check';
+      } catch (error) {
+        statusLine.textContent = error instanceof TypeError ? "Couldn't reach Chess.com. Check your connection and try again." : error.message;
+      } finally {
+        button.disabled = false;
+      }
     });
   </script>
 </body>
