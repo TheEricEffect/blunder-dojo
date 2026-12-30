@@ -41,6 +41,7 @@
     <p id="test-result" role="status"></p>
     <button id="grade-all" type="button" hidden>Grade all games</button>
     <p id="progress" role="status"></p>
+    <div id="habit"></div>
     <ol id="games"></ol>
   </main>
   <footer>
@@ -96,6 +97,7 @@
       item.append(detail, gradeButton, output);
       queue.push({ game, username, output });
       gradeAll.hidden = false;
+      if (saved.results[game.url]) showGrades(output, saved.results[game.url]);
       list.append(item);
     }
 
@@ -107,11 +109,18 @@
       queue.length = 0;
       gradeAll.hidden = true;
       progress.textContent = '';
+      document.getElementById('habit').replaceChildren();
       button.disabled = true;
       statusLine.textContent = 'Loading games...';
       try {
         const games = await loadGames(username);
+        const same = saved.username.toLowerCase() === username.toLowerCase();
+        const results = {};
+        for (const g of games) if (same && saved.results[g.url]) results[g.url] = saved.results[g.url];
+        saved = { username, games: games.map(({ url, pgn, end_time, white, black }) => ({ url, pgn, end_time, white, black })), results };
+        save();
         games.forEach(game => showGame(game, username));
+        showHabit();
         statusLine.textContent = games.length ? games.length + ' games loaded' : 'No games to check';
       } catch (error) {
         statusLine.textContent = error instanceof TypeError ? "Couldn't reach Chess.com. Check your connection and try again." : error.message;
@@ -121,6 +130,7 @@
     });
 
     const queue = [];
+    let saved = { username: '', games: [], results: {} };
     const gradeAll = document.getElementById('grade-all');
     const progress = document.getElementById('progress');
     const testButton = document.getElementById('test');
@@ -165,12 +175,23 @@
 
     const winPercent = (cp) => Math.abs(cp) >= 10000 ? (cp > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
 
+    const VALUE = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+    const HABITS = ['Time trouble', 'Opening', 'Endgame', 'Tactics', 'Other'];
+
+    // A capture wins material if it takes a dearer piece, or nothing can take back
+    function winsMaterial(fen, capture) {
+      const chess = new Chess(fen);
+      chess.move(capture);
+      return VALUE[capture.captured] > VALUE[capture.piece] || !chess.moves({ verbose: true }).some(m => m.to === capture.to);
+    }
+
     async function gradeGame(game, username, tick) {
       const chess = new Chess();
       chess.loadPgn(game.pgn);
       const colour = game.white.username.toLowerCase() === username.toLowerCase() ? 'w' : 'b';
       const moves = chess.history({ verbose: true });
       const graded = [], rechecks = [];
+      const comments = new Map(chess.getComments().map(c => [c.fen, c.comment]));
       engine.postMessage('ucinewgame');
       // The first 8 half-moves are opening book
       for (let i = 8; i < moves.length; i++) {
@@ -189,7 +210,21 @@
         const loss = Math.max(0, winPercent(before.cp) - winPercent(after));
         const label = move.lan === before.best ? 'Best' : loss < 5 ? 'Good' : loss < 10 ? 'Inaccuracy' : loss <= 20 ? 'Mistake' : 'Blunder';
         const accuracy = Math.min(100, Math.max(0, 103.1668 * Math.exp(-0.04354 * loss) - 3.1669));
-        graded.push({ name, label, accuracy });
+        const entry = { name, label, accuracy, loss };
+        if (label === 'Mistake' || label === 'Blunder') {
+          const clock = comments.get(move.after)?.match(/%clk (\d+):(\d+):([\d.]+)/);
+          const seconds = clock ? clock[1] * 3600 + clock[2] * 60 + Number(clock[3]) : null;
+          const pieces = move.before.split(' ')[0].replace(/[^a-z]/gi, '').length;
+          const best = new Chess(move.before).moves({ verbose: true }).find(m => m.lan === before.best);
+          const leftHanging = new Chess(move.after).moves({ verbose: true }).some(c => c.captured && c.captured !== 'p' && winsMaterial(move.after, c));
+          const missedCapture = Boolean(best?.captured) && winsMaterial(move.before, best);
+          entry.habit = seconds !== null && seconds < 30 ? 'Time trouble'
+            : Math.floor(i / 2) + 1 <= 10 ? 'Opening'
+            : winPercent(before.cp) >= 70 && pieces <= 10 ? 'Endgame'
+            : leftHanging || missedCapture ? 'Tactics' : 'Other';
+          entry.note = (seconds === null ? 'no clock' : Math.floor(seconds) + 's left') + ', win chance ' + Math.round(winPercent(before.cp)) + ' to ' + Math.round(winPercent(after)) + ', ' + pieces + ' pieces, best was ' + best?.san;
+        }
+        graded.push(entry);
       }
       const accuracy = graded.length ? Math.round(graded.reduce((sum, m) => sum + m.accuracy, 0) / graded.length) : null;
       return { graded, rechecks, accuracy };
@@ -200,7 +235,7 @@
       const summary = document.createElement('summary');
       summary.textContent = accuracy === null ? 'Too short to grade' : 'Accuracy ' + accuracy + ' (tap for moves)';
       details.append(summary);
-      const lines = [...graded.map(m => m.name + ': ' + m.label), 'Rechecked swings: ' + rechecks.length, ...rechecks];
+      const lines = [...graded.map(m => m.name + ': ' + m.label + (m.habit ? ', ' + m.habit + ' (' + m.note + ')' : '')), 'Rechecked swings: ' + rechecks.length, ...rechecks];
       for (const text of lines) {
         const p = document.createElement('p');
         p.textContent = text;
@@ -219,16 +254,17 @@
       try {
         progress.textContent = 'Starting the engine...';
         await startEngine();
-        let done = 0, failed = 0;
+        let done = 0;
         for (const job of jobs) {
           const count = done + ' of ' + jobs.length + ' games done';
           await gradeGame(job.game, job.username, (move) => {
             progress.textContent = job.output.textContent = count + ', now on move ' + move;
-          }).then(result => showGrades(job.output, result), () => { failed++; job.output.textContent = "Couldn't grade this game"; });
+          }).then(result => { saved.results[job.game.url] = result; save(); showGrades(job.output, result); }, () => { job.output.textContent = "Couldn't grade this game"; });
           done++;
         }
         const seconds = Math.round((performance.now() - start) / 1000);
-        progress.textContent = (done - failed) + ' of ' + jobs.length + ' games graded in ' + Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
+        showHabit();
+        progress.textContent = queue.filter(j => saved.results[j.game.url]).length + ' of ' + queue.length + ' games graded in ' + Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
       } catch (error) {
         progress.textContent = error.message;
       } finally {
@@ -237,7 +273,11 @@
       }
     }
 
-    gradeAll.onclick = () => run([...queue]);
+    gradeAll.onclick = () => {
+      const todo = queue.filter(j => !saved.results[j.game.url]);
+      if (todo.length) run(todo);
+      else progress.textContent = 'All games are already graded';
+    };
 
     testButton.onclick = async () => {
       setBusy(true);
@@ -254,6 +294,43 @@
         setBusy(false);
       }
     };
+
+    function save() {
+      try { localStorage.setItem('blunder-dojo', JSON.stringify(saved)); } catch { statusLine.textContent = "Couldn't save in this browser"; }
+    }
+
+    function showHabit() {
+      const box = document.getElementById('habit');
+      const results = queue.map(j => saved.results[j.game.url]).filter(Boolean);
+      if (!results.length) return box.replaceChildren();
+      const moves = results.flatMap(r => r.graded);
+      const totals = HABITS.map(habit => {
+        const hits = moves.filter(m => m.habit === habit);
+        return { habit, count: hits.length, loss: Math.round(hits.reduce((sum, m) => sum + m.loss, 0)) };
+      });
+      const main = totals.filter(t => t.habit !== 'Other').sort((a, b) => b.loss - a.loss)[0];
+      const title = document.createElement('h2');
+      const describe = (t) => t.count + (t.count === 1 ? ' mistake, ' : ' mistakes, ') + t.loss + ' win chance lost';
+      title.textContent = main.count < 5 ? 'Not enough data' : 'Main habit: ' + main.habit + ' (' + describe(main) + ')';
+      box.replaceChildren(title);
+      for (const text of ['From ' + results.length + ' graded games', ...totals.map(t => t.habit + ': ' + describe(t))]) {
+        const p = document.createElement('p');
+        p.textContent = text;
+        box.append(p);
+      }
+    }
+
+    // Bring back what was saved last time
+    try {
+      const old = JSON.parse(localStorage.getItem('blunder-dojo'));
+      if (old?.games?.length) {
+        saved = old;
+        input.value = old.username;
+        old.games.forEach(game => showGame(game, old.username));
+        showHabit();
+        statusLine.textContent = 'Saved games from last time';
+      }
+    } catch {}
   </script>
 </body>
 </html>
