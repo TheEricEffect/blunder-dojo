@@ -130,13 +130,20 @@
 
     function startEngine() {
       return ready ||= new Promise((resolve, reject) => {
-        const fail = () => { engine.terminate(); ready = null; reject(new Error("The engine didn't load. Check your connection and try again.")); };
-        const blob = new Blob(["importScripts('" + SF + ".js')"], { type: 'text/javascript' });
-        engine = new Worker(URL.createObjectURL(blob) + '#' + encodeURIComponent(SF + '.wasm'));
-        const timer = setTimeout(fail, 90000);
-        engine.onerror = () => { clearTimeout(timer); fail(); };
+        const fail = (why) => { clearTimeout(timer); engine.terminate(); ready = null; reject(new Error("The engine didn't load. Reason: " + why)); };
+        // The engine only fetches one file, its .wasm, so point that fetch at the right address
+        const code = "const realFetch = self.fetch.bind(self);" +
+          "self.fetch = () => realFetch('" + SF + ".wasm');" +
+          "self.addEventListener('unhandledrejection', e => postMessage('failed: ' + e.reason));" +
+          "try { importScripts('" + SF + ".js'); } catch (e) { postMessage('failed: ' + e.message); }";
+        engine = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+        const timer = setTimeout(() => fail('no reply after 90 seconds'), 90000);
+        engine.onerror = (e) => fail(e.message || 'the engine stopped');
         engine.onmessage = (e) => {
-          if (e.data === 'uciok') { clearTimeout(timer); resolve(); } else onLine?.(e.data);
+          const line = String(e.data);
+          if (line === 'uciok') { clearTimeout(timer); resolve(); }
+          else if (line.startsWith('failed: ')) fail(line.slice(8));
+          else onLine?.(line);
         };
         engine.postMessage('uci');
       });
@@ -219,16 +226,16 @@
       try {
         progress.textContent = 'Starting the engine...';
         await startEngine();
-        let done = 0;
+        let done = 0, failed = 0;
         for (const job of jobs) {
           const count = done + ' of ' + jobs.length + ' games done';
           await gradeGame(job.game, job.username, (move) => {
             progress.textContent = job.output.textContent = count + ', now on move ' + move;
-          }).then(result => showGrades(job.output, result), () => { job.output.textContent = "Couldn't grade this game"; });
+          }).then(result => showGrades(job.output, result), () => { failed++; job.output.textContent = "Couldn't grade this game"; });
           done++;
         }
         const seconds = Math.round((performance.now() - start) / 1000);
-        progress.textContent = done + ' of ' + jobs.length + ' games done in ' + Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
+        progress.textContent = (done - failed) + ' of ' + jobs.length + ' games graded in ' + Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' s';
       } catch (error) {
         progress.textContent = error.message;
       } finally {
