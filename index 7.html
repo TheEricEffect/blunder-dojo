@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blunder Dojo</title>
+  <style>
+    :root { color-scheme: light dark; --bg: #ffffff; --text: #16201b; --muted: #55625b; }
+    @media (prefers-color-scheme: dark) {
+      :root { --bg: #121714; --text: #eef3ef; --muted: #a5b2aa; }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, sans-serif;
+      line-height: 1.5;
+    }
+    main, footer { width: 100%; max-width: 640px; padding: 24px; }
+    main { flex: 1; }
+    h1 { margin: 0 0 8px; font-size: 2.25rem; }
+    label { display: block; margin: 24px 0 4px; }
+    input, button { width: 100%; min-height: 48px; font: inherit; border-radius: 8px; }
+    input { padding: 0 12px; border: 1px solid var(--muted); background: var(--bg); color: var(--text); }
+    button { margin-top: 12px; border: 0; background: var(--text); color: var(--bg); }
+    footer { color: var(--muted); font-size: 0.875rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Blunder Dojo</h1>
+    <p>Find the habit that keeps losing you games.</p>
+    <form id="load-form">
+      <label for="username">Chess.com username</label>
+      <input id="username" name="username" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required>
+      <button type="submit">Load games</button>
+    </form>
+    <p id="status" role="status"></p>
+  </main>
+  <footer>
+    Independent tool using the public Chess.com API. Not affiliated with or endorsed by Chess.com.
+  </footer>
+  <script>
+    document.getElementById('load-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      document.getElementById('status').textContent = "Loading games isn't built yet.";
+    });
+  </script>
+</body>
+</html>
