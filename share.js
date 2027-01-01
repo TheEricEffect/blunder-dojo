@@ -92,14 +92,22 @@ function draw({ username, games, accuracy, habit }) {
   return canvas.toDataURL('image/png');
 }
 
-button.onclick = () => {
+button.onclick = async () => {
   const data = stats();
-  note.textContent = data ? "If it didn't download, press and hold the picture to save it." : 'Grade your games first';
   preview.hidden = !data;
-  if (!data) return;
-  preview.src = draw(data);
+  if (!data) { note.textContent = 'Grade your games first'; return; }
+  const url = draw(data);
+  preview.src = url;
+  note.textContent = 'To save it, tap Save Image, or press and hold the picture.';
+  const bytes = Uint8Array.from(atob(url.split(',')[1]), ch => ch.charCodeAt(0));
+  const file = new File([bytes], 'blunder-dojo.png', { type: 'image/png' });
+  // iPad and phones save pictures through the share menu
+  if (navigator.canShare?.({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); } catch {}
+    return;
+  }
   const link = document.createElement('a');
-  link.href = preview.src;
-  link.download = 'blunder-dojo.png';
+  link.href = URL.createObjectURL(file);
+  link.download = file.name;
   link.click();
 };
