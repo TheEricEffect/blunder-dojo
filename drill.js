@@ -1,6 +1,12 @@
 import { Chess } from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/dist/esm/chess.js';
 
 const GLYPH = { k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const ABOUT = {
+  'Time trouble': 'mistakes you made with under 30 seconds left',
+  Opening: 'mistakes from moves 5 to 10',
+  Endgame: 'winning endgames you let slip',
+  Tactics: 'pieces you left to be taken, or material you missed winning'
+};
 const timedTest = new URLSearchParams(location.search).get('timer') === '1';
 
 const style = document.createElement('style');
@@ -14,7 +20,7 @@ document.head.append(style);
 
 const box = document.createElement('section');
 box.innerHTML = `<h2>Drill</h2><p id="d-passed"></p><button id="d-start" type="button">Drill my habit</button><p id="d-note"></p>
-  <div id="d-play" hidden><p id="d-info"></p><div id="d-board"></div><p id="d-msg" role="status"></p>
+  <div id="d-play" hidden><h3 id="d-info"></h3><p id="d-about"></p><div id="d-board"></div><p id="d-msg" role="status"></p>
   <button id="d-hint" type="button">Hint</button><button id="d-show" type="button">Show answer</button><button id="d-next" type="button">Next puzzle</button></div>`;
 document.getElementById('games').before(box);
 const $ = (id) => document.getElementById(id);
@@ -36,6 +42,7 @@ function findPuzzles() {
     const result = data.results[game.url];
     if (!result) continue;
     const colour = game.white.username.toLowerCase() === data.username.toLowerCase() ? 'w' : 'b';
+    const opponent = (colour === 'w' ? game.black : game.white).username;
     const full = new Chess();
     full.loadPgn(game.pgn);
     const history = full.history({ verbose: true });
@@ -43,7 +50,7 @@ function findPuzzles() {
       const number = Number(move.name.split(' ')[1]);
       const fen = history[(number - 1) * 2 + (colour === 'b' ? 1 : 0)]?.before;
       const san = move.note.split('best was ')[1];
-      try { all.push({ habit: move.habit, loss: move.loss, colour, fen, best: new Chess(fen).move(san).lan }); } catch {}
+      try { all.push({ opponent, number, played: move.name.split(' ')[2], habit: move.habit, loss: move.loss, colour, fen, best: new Chess(fen).move(san).lan }); } catch {}
     }
   }
   const total = (h) => all.filter(p => p.habit === h).reduce((sum, p) => sum + p.loss, 0);
@@ -56,7 +63,7 @@ const bestMove = () => new Chess(puzzle().fen).moves({ verbose: true }).find(m =
 const timed = () => habit === 'Time trouble' || timedTest;
 
 function info() {
-  $('d-info').textContent = habit + ': ' + score + ' of 5' + (timed() ? ', ' + left + 's left' : '');
+  $('d-info').textContent = 'Drilling ' + habit + ': ' + score + ' of 5' + (timed() ? ', ' + left + 's left' : '');
 }
 
 function render() {
@@ -88,6 +95,8 @@ function load() {
   chess = new Chess(puzzle().fen);
   selected = null; hints = 0; locked = false; left = 20;
   $('d-msg').textContent = (chess.turn() === 'w' ? 'White' : 'Black') + ' to move. Find the best move.';
+  const p = puzzle();
+  $('d-about').textContent = habit + ' means ' + ABOUT[habit] + '. This one is from your game vs ' + p.opponent + ', move ' + p.number + ', where you played ' + p.played + '. Any good move counts.';
   $('d-next').hidden = true;
   $('d-hint').hidden = $('d-show').hidden = false;
   render();
@@ -137,12 +146,13 @@ function search(fen) {
 const winPercent = (cp) => Math.abs(cp) >= 10000 ? (cp > 0 ? 100 : 0) : 50 + 50 * (2 / (1 + Math.exp(-0.00368208 * cp)) - 1);
 
 // Best or Good: loses less than 5 points of win chance
-async function isGood(move) {
-  if (move.lan === puzzle().best) return true;
+async function judge(move) {
+  if (move.lan === puzzle().best) return { good: true };
   const before = await search(move.before);
   const position = new Chess(move.after);
   const after = position.isCheckmate() ? 10000 : position.isDraw() ? 0 : -(await search(move.after));
-  return winPercent(before) - winPercent(after) < 5;
+  const from = Math.round(winPercent(before)), to = Math.round(winPercent(after));
+  return { good: winPercent(before) - winPercent(after) < 5, from, to };
 }
 
 async function play(move) {
@@ -151,12 +161,13 @@ async function play(move) {
   chess.move(move);
   render();
   $('d-msg').textContent = 'Checking...';
-  let good;
-  try { good = await isGood(move); } catch { engine = null; return end("Couldn't check that move. Try the next one."); }
-  if (!good) { score = 0; return end('Wrong. Back to 0.'); }
-  if (hints) return end("Right, but you had help, so it doesn't count.");
+  let verdict;
+  try { verdict = await judge(move); } catch { engine = null; return end("Couldn't check that move. Try the next one."); }
+  if (!verdict.good) { score = 0; return end('Wrong. Your win chance went from ' + verdict.from + ' to ' + verdict.to + '. Back to 0.'); }
+  const right = move.lan === puzzle().best ? "Right. That was the engine's first choice." : "Right, that's a good move too. The engine's first choice was " + bestMove().san + '.';
+  if (hints) return end(right + " You had help, so it doesn't count.");
   score++;
-  if (score < 5) return end('Right.');
+  if (score < 5) return end(right);
   const store = read('blunder-dojo-drill') || {};
   const name = user.toLowerCase();
   store[name] = [...new Set([...(store[name] || []), habit])];
@@ -189,7 +200,7 @@ $('d-show').onclick = () => {
   const move = bestMove();
   hints = 3; selected = null;
   chess.move(move);
-  end('The move was ' + move.san + '.');
+  end('The engine picked ' + move.san + '. Other good moves count too.');
   render();
 };
 
