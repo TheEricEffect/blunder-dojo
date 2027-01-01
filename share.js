@@ -1,3 +1,5 @@
+import './account.js';
+
 // Delete 2 lines from each habit to keep your 3 favourites
 const LINES = {
   'Time trouble': [
