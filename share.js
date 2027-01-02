@@ -1,3 +1,4 @@
+import './compete.js';
 import './friends.js';
 import './account.js';
 
